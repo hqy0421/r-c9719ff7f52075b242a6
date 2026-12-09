@@ -238,3 +238,105 @@ test("跨宿主页的引证编号偶然相同不会成为同一回执", () => {
   assert.equal(compareArchived(left, right).count.shared, 0);
   assert.equal(compareArchived(left, right).count.independent, 4);
 });
+test("恢复样张整份写回在席画面，登记一次来源且不新增交付实证", () => {
+  const { bench, peers, drain, send } = setup();
+  bench.start("studio", "mounting");
+  drain("studio");
+  const captured = bench.capture("studio");
+  assert.ok(captured.ok);
+  const sample = bench.shelf.select(captured.id);
+  send("studio", 101, "section", "coast");
+  send("studio", 103, "lighting", "slate");
+  const instance = peers.studio.slot.instance;
+  assert.equal(bench.ledger.originals("studio", instance).length, 6);
+
+  const result = bench.restore("studio", captured.id);
+  assert.ok(result.ok, result.reasons?.join(" / "));
+  const restored = bench.surfaces.read("studio");
+  for (const field of ["section", "focus", "caption", "panel", "density", "lighting"]) {
+    assert.equal(restored[field], sample.surface[field], field + " 应整份回到样张");
+  }
+  assert.equal(restored.seat, "studio");
+  assert.equal(restored.instance, instance);
+  assert.equal(restored.revision, 6, "恢复不占用交付修订号");
+  assert.equal(bench.ledger.originals("studio", instance).length, 6, "恢复不产生交付账页");
+  assert.equal(bench.inspection("studio").ok, true, "本席次原有真实交付仍在");
+  assert.ok(bench.adopt("studio", captured.id).ok, "同席次已有真实实证时，恢复后仍可采用");
+
+  const records = bench.restores("studio", instance);
+  assert.equal(records.length, 1);
+  assert.equal(records[0].sampleId, captured.id);
+  assert.equal(records[0].sourceInstance, sample.instance);
+  assert.equal(records[0].instance, instance);
+  assert.deepEqual(records[0].changed.sort(), ["focus", "lighting", "section"]);
+  assert.equal(bench.restore("studio", captured.id).ok, true);
+  assert.equal(bench.restores("studio", instance).length, 2, "每次整份成功各记一次恢复");
+});
+test("新席次恢复旧样张只带回画面，不能仅凭恢复采用参考样", () => {
+  const storage = store();
+  const first = setup({ storage });
+  first.bench.start("studio", "mounting");
+  first.drain("studio");
+  const captured = first.bench.capture("studio");
+  assert.ok(captured.ok);
+  assert.ok(first.bench.adopt("studio", captured.id).ok);
+
+  const newOut = [];
+  const newPeer = { postMessage: (packet, target) => newOut.push({ packet, target }) };
+  const nextSlot = first.bench.mount("studio", newPeer);
+  first.bench.receive({ origin, source: newPeer, data: envelope("hello", "studio", nextSlot.instance) });
+  assert.equal(first.bench.registry.read("studio").phase, "ready");
+  assert.equal(first.bench.ledger.originals("studio", nextSlot.instance).length, 0);
+
+  const result = first.bench.restore("studio", captured.id);
+  assert.ok(result.ok, result.reasons?.join(" / "));
+  const surface = first.bench.surfaces.read("studio");
+  assert.equal(surface.section, "ridge");
+  assert.equal(surface.focus, "wind");
+  assert.equal(surface.caption, "detail");
+  assert.equal(surface.lighting, "amber");
+  assert.equal(surface.instance, nextSlot.instance);
+  assert.equal(first.bench.ledger.originals("studio", nextSlot.instance).length, 0);
+  assert.equal(first.bench.inspection("studio").ok, false);
+  const verdict = first.bench.assessment("studio", captured.id);
+  assert.equal(verdict.ok, false);
+  assert.ok(verdict.reasons.some(reason => reason.includes("封样资格")));
+  assert.equal(first.bench.adopt("studio", captured.id).ok, false);
+  assert.equal(first.bench.shelf.reference("studio").id, captured.id, "旧参考样不被恢复动作改写");
+
+  const reloaded = new Workbench(origin, { storage });
+  assert.equal(reloaded.shelf.reference("studio").id, captured.id);
+  assert.equal(reloaded.restores("studio", nextSlot.instance).length, 0, "恢复沿革随当次席次账页");
+});
+test("席位或合同不符、未接通或样张缺失时恢复不动任何字段", () => {
+  const { bench, peers, drain } = setup();
+  bench.start("studio", "mounting");
+  drain("studio");
+  const sample = bench.capture("studio");
+  const studioBefore = { ...bench.surfaces.read("studio") };
+  const guideBefore = { ...bench.surfaces.read("guide") };
+
+  const crossSeat = bench.restore("guide", sample.id);
+  assert.equal(crossSeat.ok, false);
+  assert.ok(crossSeat.reasons.join(" / ").includes("席位"));
+  assert.deepEqual(bench.surfaces.read("guide"), guideBefore);
+  assert.deepEqual(bench.surfaces.read("studio"), studioBefore);
+
+  const crossContract = bench.restore("guide", 999);
+  assert.equal(crossContract.ok, false);
+  assert.deepEqual(bench.surfaces.read("guide"), guideBefore);
+
+  assert.equal(bench.toggle("studio"), true);
+  assert.equal(bench.registry.read("studio").phase, "paused");
+  const paused = bench.restore("studio", sample.id);
+  assert.equal(paused.ok, false);
+  assert.ok(paused.reasons.join(" / ").includes("未接通"));
+  assert.deepEqual(bench.surfaces.read("studio"), studioBefore);
+  assert.equal(bench.restores("studio", peers.studio.slot.instance).length, 0);
+
+  assert.equal(bench.toggle("studio"), true);
+  const missing = bench.restore("studio", 999);
+  assert.equal(missing.ok, false);
+  assert.deepEqual(bench.surfaces.read("studio"), studioBefore);
+  assert.equal(bench.restores("studio", peers.studio.slot.instance).length, 0);
+});

@@ -79,4 +79,10 @@ export class SurfaceStore {
       after: { ...result.next }
     };
   }
+
+  // 整份恢复直接替换画面字段；不经过指令评估，也不递增交付修订。
+  restore(next) {
+    this.surfaces.set(next.seat, { ...next });
+    return { ...next };
+  }
 }

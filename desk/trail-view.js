@@ -1,6 +1,7 @@
 import { SurfaceTrail } from "../delivery/trail.js";
 import { actionInfo, valueLabel } from "../contract/catalog.js";
-import { chooser, element, fold, listRows, section, table, wrap } from "./elements.js";
+import { getProfile } from "../contract/profiles.js";
+import { chooser, clockText, element, fold, listRows, section, table, wrap } from "./elements.js";
 
 function revisionName(row) {
   if (row.revision === 0) return "开席画面";
@@ -51,6 +52,22 @@ function changesIn(interval) {
   });
   return wrap("div", "changes", ...groups);
 }
+function restoreSourcePanel(restores) {
+  if (!restores?.length) return null;
+  const rows = restores.map(item => [
+    clockText(item.at),
+    "样张 " + item.sampleId + "（留样修订 " + item.sourceRevision + "）",
+    getProfile(item.seat).title,
+    "席次 " + item.sourceInstance + " → 本席席次 " + item.instance,
+    item.changed.length
+      ? item.changed.map(field => actionInfo(field)?.title ?? field).join("、")
+      : "画面已与样张一致"
+  ]);
+  return fold("恢复来源 · 整份恢复一次一记",
+    table(["恢复时间", "来源样张", "来源席位", "留样席次 → 在席席次", "整份写回字段"], rows, "恢复来源"),
+    true
+  );
+}
 export function trailPane(state, pref, bench, update) {
   if (!state.slot) return section("画面沿革", element("p", "empty", "等待开席"));
   const rows = bench.ledger.originals(state.seat, state.slot.instance);
@@ -71,6 +88,7 @@ export function trailPane(state, pref, bench, update) {
   return section("画面沿革",
     wrap("div", "editor-row", selectFirst, selectLast),
     originTable(trail, last),
+    restoreSourcePanel(state.restores),
     fold("这次交付影响了哪些字段", lifetime(trail, last), true),
     fold("两次修订间的变化", changesIn(trail.between(first, last)), true)
   );

@@ -4,7 +4,9 @@ import { DeliveryLedger } from "../delivery/ledger.js";
 import { MessageIntake } from "../delivery/intake.js";
 import { RehearsalRunner } from "../rehearsal/runner.js";
 import { SampleShelf } from "../review/shelf.js";
-import { inspectAdoption, inspectSample, makeSample } from "../review/evidence.js";
+import { RestoreBook } from "../review/restores.js";
+import { inspectAdoption, inspectRestore, inspectSample, makeSample, restoreSurface } from "../review/evidence.js";
+import { compareSurface } from "../preview/comparison.js";
 import { envelope } from "../contract/wire.js";
 import { nextReadingAction } from "../preview/reading.js";
 import { replayPlan } from "../rehearsal/replay.js";
@@ -19,6 +21,7 @@ export class Workbench {
     this.intake = new MessageIntake(this.registry, this.surfaces, this.ledger, clock);
     this.runner = new RehearsalRunner(clock, packet => this.registry.post(packet));
     this.shelf = new SampleShelf(storage);
+    this.restoreBook = new RestoreBook();
     this.notices = new Map();
   }
 
@@ -151,6 +154,49 @@ export class Workbench {
     return result;
   }
 
+  restoreAssessment(seat, id) {
+    return inspectRestore(
+      this.shelf.select(id),
+      this.registry.read(seat),
+      this.surfaces.read(seat)
+    );
+  }
+
+  // 整份恢复：席位、合同、接通状态全部相符才一次写回；
+  // 不发消息、不入交付账，恢复记录只用于沿革追溯来源。
+  restore(seat, id) {
+    const sample = this.shelf.select(id);
+    const verdict = inspectRestore(sample, this.registry.read(seat), this.surfaces.read(seat));
+    if (!verdict.ok) {
+      this.note(seat, verdict, "");
+      return verdict;
+    }
+    const slot = this.registry.read(seat);
+    const current = this.surfaces.read(seat);
+    const next = restoreSurface(current, sample);
+    const changed = compareSurface(current, sample.surface)
+      .filter(item => !item.equal)
+      .map(item => item.field);
+    this.surfaces.restore(next);
+    const record = this.restoreBook.add({
+      at: this.clock(),
+      sampleId: sample.id,
+      seat: slot.seat,
+      edition: slot.edition,
+      instance: slot.instance,
+      sourceInstance: sample.instance,
+      revision: next.revision,
+      sourceRevision: sample.surface.revision,
+      changed
+    });
+    this.note(seat, { ok: true }, "已恢复样张 " + sample.id + " 的在席画面");
+    return { ok: true, id: sample.id, restore: record };
+  }
+
+  restores(seat, instance = this.registry.read(seat)?.instance) {
+    return this.restoreBook.forSeat(seat, instance);
+  }
+
   snapshot(seat, filter) {
     const slot = this.registry.read(seat);
     const instance = slot?.instance;
@@ -166,6 +212,7 @@ export class Workbench {
       discards: this.intake.counters(),
       reference: this.shelf.reference(seat),
       samples: this.shelf.list(),
+      restores: this.restoreBook.forSeat(seat, instance),
       notice: this.notices.get(seat) ?? null
     };
   }

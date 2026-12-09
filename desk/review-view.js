@@ -63,6 +63,7 @@ export function shelfPane(state, preferences, bench, update) {
     update();
   });
   const verdict = bench.assessment(state.seat, sample.id);
+  const restoreVerdict = bench.restoreAssessment(state.seat, sample.id);
   const rows = verdict.changes.map(item => [
     item.title,
     valueLabel(item.left),
@@ -70,6 +71,12 @@ export function shelfPane(state, preferences, bench, update) {
     item.equal ? "相同" : "不同"
   ]);
   const adopted = state.reference?.id === sample.id;
+  const restoreCount = (state.restores ?? []).filter(item => item.sampleId === sample.id).length;
+  const restore = button("恢复这份样张", () => {
+    const result = bench.restore(state.seat, sample.id);
+    if (result.ok) preferences.sample = result.id;
+    update();
+  }, { primary: true, disabled: !restoreVerdict.ok, id: "restore" });
   const adopt = button(adopted ? "本席在用参考样" : "采用为参考样", () => {
     bench.adopt(state.seat, sample.id);
     update();
@@ -77,6 +84,11 @@ export function shelfPane(state, preferences, bench, update) {
   return section("样张架", control, sampleSummary(sample),
     table(["字段", "留样", "在席", "相符性"], rows, "采用前核对"),
     verdict.ok ? null : element("p", "constraint", verdict.reasons.join(" / ")),
-    adopt
+    wrap("div", "commands", restore, adopt),
+    restoreVerdict.ok
+      ? element("p", "muted restore-hint",
+          "整份一次写回在席画面并在沿革登记恢复来源；恢复不产生本席交付实证，新席次不能仅凭恢复采用参考样。" +
+          (restoreCount ? "本席次已恢复该样张 " + restoreCount + " 次。" : ""))
+      : element("p", "constraint", "恢复：" + restoreVerdict.reasons.join(" / "))
   );
 }
